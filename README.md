@@ -1,14 +1,27 @@
 # endpoint
 
+[![CI](https://github.com/Mi7teR/endpoint/actions/workflows/ci.yml/badge.svg)](https://github.com/Mi7teR/endpoint/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/Mi7teR/endpoint.svg)](https://pkg.go.dev/github.com/Mi7teR/endpoint)
+
 Typed HTTP handlers for Go: `endpoint.Wrap` turns `func(ctx, *T) (response.Response, error)` into an `http.HandlerFunc` that binds the request, validates it, calls your function and writes the response.
 
 ```sh
 go get github.com/Mi7teR/endpoint
 ```
 
+Requires Go 1.27.3 or newer.
+
 ## Example
 
 ```go
+import (
+	"context"
+	"net/http"
+
+	"github.com/Mi7teR/endpoint"
+	"github.com/Mi7teR/endpoint/response"
+)
+
 type createOrder struct {
 	ID     uint64 `path:"id"`
 	Amount int    `json:"amount" validate:"required,gte=1"`
@@ -36,11 +49,15 @@ Request fields come from struct tags:
 | `json`     | JSON body                                           |
 | `validate` | rules of [go-playground/validator](https://github.com/go-playground/validator), checked after binding |
 
-Path values win over body and query values. Validation errors name fields by their `path`, `form` or `json` tag.
+A body is read only for `POST`, `PUT` and `PATCH`. A `Content-Type` of `multipart/form-data` or `application/x-www-form-urlencoded` is read as a form; any other body is read as JSON. Body values override query values, and path values override both. A `path` field is a string or any integer type (`int`, `int8`…`int64`, `uint`, `uint8`…`uint64`); a value out of the field's range answers `400 invalid_request`. Unexported fields are never bound. The request type must be a struct: `Wrap` panics at startup otherwise.
+
+Validation errors name fields by their `path`, `form` or `json` tag.
 
 For checks that tags cannot express, implement `Validatable`:
 
 ```go
+import "github.com/Mi7teR/endpoint/apperr"
+
 func (r *createOrder) Validate() error {
 	if r.Amount > 1_000_000 {
 		return apperr.New(apperr.KindRejected, "amount_too_large", "amount is too large")
@@ -49,7 +66,7 @@ func (r *createOrder) Validate() error {
 }
 ```
 
-A plain error from `Validate` is answered as `400 validation_error` with the error text as the message; an `*apperr.Error` is answered as is.
+A plain error from `Validate` is answered as `400 validation_error` with the error text as the message. An `*apperr.Error` is answered as is, and its kind picks the status: the example above answers `422 amount_too_large` because of `KindRejected`; use `KindInvalid` for a `400`.
 
 ## Errors
 
@@ -85,12 +102,14 @@ A request that cannot be parsed is answered `400 invalid_request`. A request tha
 
 ## Responses
 
-`response` provides `JSON`, `Text`, `XML` and `Raw`. Any type with `WriteTo(http.ResponseWriter, *http.Request) error` is a `response.Response`, so custom formats need no extra code.
+[`response`](https://pkg.go.dev/github.com/Mi7teR/endpoint/response) provides `JSON`, `Text`, `XML`, `Raw`, `Template`, `File` and `Redirect`; `Error` and `Validation` write the error responses above. Any type with `WriteTo(http.ResponseWriter, *http.Request) error` is a `response.Response`, so custom formats need no extra code.
+
+A custom `WriteTo` should build the whole body before it writes anything, as the built-in responses do. If it fails before the first write, the client gets `500 internal_error`; if it fails after, the status and part of the body are already sent, so the failure is only logged.
 
 ## Security
 
 - Parse errors never quote the input, so logging them cannot leak request data.
-- The request body is read in full. Wrap the handler with [`http.MaxBytesHandler`](https://pkg.go.dev/net/http#MaxBytesHandler) to limit its size.
+- The request body is read in full. Wrap the handler with [`http.MaxBytesHandler`](https://pkg.go.dev/net/http#MaxBytesHandler) to limit its size; a body over the limit is answered `413 request_too_large`.
 
 ## License
 
