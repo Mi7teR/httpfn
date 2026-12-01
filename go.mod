@@ -3,6 +3,7 @@ module github.com/Mi7teR/endpoint
 go 1.27.3
 
 require (
+	github.com/go-playground/form v3.1.4+incompatible
 	github.com/go-playground/validator/v10 v10.26.0
 	github.com/stretchr/testify v1.12.1
 )
@@ -16,4 +17,5 @@ require (
 	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
+	gopkg.in/go-playground/assert.v1 v1.2.1 // indirect
 )
