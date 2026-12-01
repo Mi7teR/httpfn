@@ -92,6 +92,9 @@ func TestBindErrors(t *testing.T) {
 // secret is a test value: it must never appear in an error, since errors are logged.
 const secret = "s3cr3t-value-0042"
 
+// overflow does not fit any integer type.
+const overflow = "99999999999999999999999"
+
 func TestBindErrorsDoNotEchoInput(t *testing.T) {
 	type secretReq struct {
 		Payload struct {
@@ -118,6 +121,7 @@ func TestBindErrorsDoNotEchoInput(t *testing.T) {
 		{"json wrong type next to a secret", jsonReq(`{"payload":{"token":"` + secret + `","code":123}}`)},
 		{"json string in a number", jsonReq(`{"amount":"` + secret + `"}`)},
 		{"json broken after a secret", jsonReq(`{"payload":{"token":"` + secret + `"`)},
+		{"json number overflow", jsonReq(`{"amount":` + overflow + `}`)},
 		{"json trailing garbage", jsonReq(`{"amount":1}` + secret)},
 		{"query", httptest.NewRequest(http.MethodGet, "/x?amount="+secret+"x", nil)},
 		{"url-encoded body", formReq("amount=" + secret + "x")},
@@ -128,6 +132,7 @@ func TestBindErrorsDoNotEchoInput(t *testing.T) {
 			_, err := binder.BindRequest[secretReq](tt.r)
 			require.Error(t, err)
 			assert.NotContains(t, err.Error(), secret)
+			assert.NotContains(t, err.Error(), overflow)
 		})
 	}
 }

@@ -113,8 +113,8 @@ func asValidation(err error) error {
 	return apperr.Wrap(apperr.KindInvalid, response.CodeValidation, err.Error(), err)
 }
 
-// LogFailure logs err of a request: kinds answered with 5xx as errors, others as rejections. Paths
-// of third parties, which answer failures in their own format, log them with it too.
+// LogFailure logs err of a request: kinds answered with 5xx as errors, others as rejections. Handlers
+// that write their own error responses call it to log failures the same way Wrap does.
 func (e *Endpoints) LogFailure(ctx context.Context, err error) {
 	ae := apperr.From(err)
 	if response.StatusOf(ae.Kind) >= http.StatusInternalServerError {

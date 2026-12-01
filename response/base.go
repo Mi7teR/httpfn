@@ -25,7 +25,7 @@ func (r JSON) WriteTo(w http.ResponseWriter, _ *http.Request) error {
 	return write(w, r.Status, r.Header, "application/json", body)
 }
 
-// Text writes a plain-text body, e.g. "OK" for a provider callback.
+// Text writes a plain-text body, e.g. "OK".
 type Text struct {
 	Status int
 	Header http.Header
@@ -51,7 +51,7 @@ func (r XML) WriteTo(w http.ResponseWriter, _ *http.Request) error {
 	return write(w, r.Status, r.Header, "application/xml; charset=utf-8", append([]byte(xml.Header), body...))
 }
 
-// Raw writes Body as is, for bodies built elsewhere (HTML from checkout, Apple's JSON).
+// Raw writes Body as is, for bodies built elsewhere (pre-rendered HTML, third-party JSON).
 type Raw struct {
 	Status      int
 	Header      http.Header
