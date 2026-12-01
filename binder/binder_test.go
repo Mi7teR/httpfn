@@ -2,6 +2,7 @@ package binder_test
 
 import (
 	"bytes"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -114,18 +115,26 @@ func TestBindErrorsDoNotEchoInput(t *testing.T) {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		return r
 	}
+	multipartReq := func(body string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(body))
+		r.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+		return r
+	}
 	tests := []struct {
-		name string
-		r    *http.Request
+		name   string
+		r      *http.Request
+		quoted string // request bytes the error must not quote, besides secret and overflow
 	}{
-		{"json wrong type next to a secret", jsonReq(`{"payload":{"token":"` + secret + `","code":123}}`)},
-		{"json string in a number", jsonReq(`{"amount":"` + secret + `"}`)},
-		{"json broken after a secret", jsonReq(`{"payload":{"token":"` + secret + `"`)},
-		{"json number overflow", jsonReq(`{"amount":` + overflow + `}`)},
-		{"json trailing garbage", jsonReq(`{"amount":1}` + secret)},
-		{"query", httptest.NewRequest(http.MethodGet, "/x?amount="+secret+"x", nil)},
-		{"url-encoded body", formReq("amount=" + secret + "x")},
-		{"path", withPath(httptest.NewRequest(http.MethodGet, "/x", nil), "id", secret+"x")},
+		{"json wrong type next to a secret", jsonReq(`{"payload":{"token":"` + secret + `","code":123}}`), ""},
+		{"json string in a number", jsonReq(`{"amount":"` + secret + `"}`), ""},
+		{"json broken after a secret", jsonReq(`{"payload":{"token":"` + secret + `"`), ""},
+		{"json number overflow", jsonReq(`{"amount":` + overflow + `}`), ""},
+		{"json trailing garbage", jsonReq(`{"amount":1}` + secret), ""},
+		{"query", httptest.NewRequest(http.MethodGet, "/x?amount="+secret+"x", nil), ""},
+		{"url-encoded body", formReq("amount=" + secret + "x"), ""},
+		{"path", withPath(httptest.NewRequest(http.MethodGet, "/x", nil), "id", secret+"x"), ""},
+		{"url-encoded bad escape", formReq("amount=" + secret + "%zz"), "%zz"},
+		{"multipart bad header", multipartReq("--b\r\n" + secret + "\r\n\r\nv\r\n--b--\r\n"), ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -133,6 +142,9 @@ func TestBindErrorsDoNotEchoInput(t *testing.T) {
 			require.Error(t, err)
 			assert.NotContains(t, err.Error(), secret)
 			assert.NotContains(t, err.Error(), overflow)
+			if tt.quoted != "" {
+				assert.NotContains(t, err.Error(), tt.quoted)
+			}
 		})
 	}
 }
@@ -203,4 +215,71 @@ func TestBindGetIgnoresBody(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ru", got.Lang)
 	assert.Zero(t, got.Amount)
+}
+
+func TestBindPathIntKinds(t *testing.T) {
+	type kindsReq struct {
+		U   uint   `path:"u"`
+		I32 int32  `path:"i32"`
+		U8  uint8  `path:"u8"`
+		I16 int16  `path:"i16"`
+		U32 uint32 `path:"u32"`
+	}
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r = withPath(r, "u", "7", "i32", "-5", "u8", "255", "i16", "-300", "u32", "4000000000")
+	got, err := binder.BindRequest[kindsReq](r)
+	require.NoError(t, err)
+	assert.Equal(t, kindsReq{U: 7, I32: -5, U8: 255, I16: -300, U32: 4000000000}, *got)
+}
+
+func TestBindPathIntOverflow(t *testing.T) {
+	type smallReq struct {
+		N int8 `path:"n"`
+	}
+	r := withPath(httptest.NewRequest(http.MethodGet, "/", nil), "n", "300")
+	_, err := binder.BindRequest[smallReq](r)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "300")
+}
+
+func TestBindSkipsUnexportedFields(t *testing.T) {
+	type hiddenReq struct {
+		ID   string                `path:"id"`
+		id   string                `path:"id"`
+		file *multipart.FileHeader `          form:"file"`
+	}
+	r := withPath(httptest.NewRequest(http.MethodGet, "/", nil), "id", "x")
+	got, err := binder.BindRequest[hiddenReq](r)
+	require.NoError(t, err)
+	assert.Equal(t, "x", got.ID)
+	assert.Empty(t, got.id)
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "a.txt")
+	require.NoError(t, err)
+	_, err = fw.Write([]byte("content"))
+	require.NoError(t, err)
+	require.NoError(t, mw.Close())
+	r = httptest.NewRequest(http.MethodPost, "/x", &body)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	got, err = binder.BindRequest[hiddenReq](r)
+	require.NoError(t, err)
+	assert.Nil(t, got.file)
+}
+
+func TestBindKeepsMaxBytesError(t *testing.T) {
+	bodies := map[string]string{
+		"application/json":                  `{"amount":1234567890}`,
+		"application/x-www-form-urlencoded": "amount=1234567890",
+		"multipart/form-data; boundary=b":   "--b\r\nContent-Disposition: form-data; name=\"amount\"\r\n\r\n1234567890\r\n--b--\r\n",
+	}
+	for ct, body := range bodies {
+		r := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(body))
+		r.Header.Set("Content-Type", ct)
+		r.Body = http.MaxBytesReader(httptest.NewRecorder(), r.Body, 4)
+		_, err := binder.BindRequest[req](r)
+		_, ok := errors.AsType[*http.MaxBytesError](err)
+		assert.True(t, ok, "%s: %v", ct, err)
+	}
 }

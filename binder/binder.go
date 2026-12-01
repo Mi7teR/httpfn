@@ -2,9 +2,11 @@
 //
 // Tags: `form` for query, url-encoded and multipart fields; `path` for http.ServeMux wildcards
 // (r.PathValue); `json` for a JSON body. Path params are bound last and always win over the query
-// and the body. A body is read only for POST, PUT and PATCH.
+// and the body. A path field is a string or any integer kind (int, int8…int64, uint, uint8…uint64);
+// a value out of the field's range is an error. Unexported fields are never bound.
+// A body is read only for POST, PUT and PATCH.
 // Callers must cap the body size (wrap the handler in http.MaxBytesHandler); BindRequest reads the
-// whole body.
+// whole body; a body over the cap fails with an error that wraps *http.MaxBytesError.
 // Errors never quote request values, so they can be logged.
 package binder
 
@@ -31,6 +33,7 @@ var decoder = newDecoder() //nolint:gochecknoglobals // the decoder caches struc
 var (
 	errUnsupportedPathKind = errors.New("unsupported field kind for a path param")
 	errInvalidForm         = errors.New("invalid form value")
+	errMalformedBody       = errors.New("malformed body")
 )
 
 func newDecoder() *form.Decoder {
@@ -39,7 +42,7 @@ func newDecoder() *form.Decoder {
 	return d
 }
 
-// BindRequest returns a T filled from r.
+// BindRequest returns a *T filled from r.
 func BindRequest[T any](r *http.Request) (*T, error) {
 	var req T
 	if err := decoder.Decode(&req, r.URL.Query()); err != nil {
@@ -66,7 +69,7 @@ func bindBody(r *http.Request, req any) error {
 		}
 	case strings.HasPrefix(ct, "application/x-www-form-urlencoded"):
 		if err := r.ParseForm(); err != nil {
-			return fmt.Errorf("form: %w", err)
+			return bodyError("form", err)
 		}
 		if err := decoder.Decode(req, r.PostForm); err != nil {
 			return formError("form", err)
@@ -100,8 +103,9 @@ func bindJSON(r *http.Request, req any) error {
 func bindPath(r *http.Request, rv reflect.Value) error {
 	rt := rv.Type()
 	for i := range rt.NumField() {
-		name := rt.Field(i).Tag.Get("path")
-		if name == "" {
+		f := rt.Field(i)
+		name := f.Tag.Get("path")
+		if name == "" || !f.IsExported() {
 			continue
 		}
 		val := r.PathValue(name)
@@ -119,14 +123,14 @@ func setScalar(f reflect.Value, val string) error {
 	switch f.Kind() { //nolint:exhaustive // path params are strings or integers only.
 	case reflect.String:
 		f.SetString(val)
-	case reflect.Int, reflect.Int64:
-		n, err := strconv.ParseInt(val, 10, 64)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n, err := strconv.ParseInt(val, 10, f.Type().Bits())
 		if err != nil {
 			return fmt.Errorf("parse int: %w", numError(err))
 		}
 		f.SetInt(n)
-	case reflect.Uint64:
-		n, err := strconv.ParseUint(val, 10, 64)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		n, err := strconv.ParseUint(val, 10, f.Type().Bits())
 		if err != nil {
 			return fmt.Errorf("parse uint: %w", numError(err))
 		}
@@ -140,7 +144,7 @@ func setScalar(f reflect.Value, val string) error {
 func bindMultipart(r *http.Request, req any) error {
 	//nolint:gosec // body size is capped by the caller (http.MaxBytesHandler)
 	if err := r.ParseMultipartForm(maxMultipartMem); err != nil {
-		return fmt.Errorf("multipart: %w", err)
+		return bodyError("multipart", err)
 	}
 	if err := decoder.Decode(req, r.MultipartForm.Value); err != nil {
 		return formError("multipart", err)
@@ -151,7 +155,7 @@ func bindMultipart(r *http.Request, req any) error {
 	for i := range rt.NumField() {
 		f := rt.Field(i)
 		name := f.Tag.Get("form")
-		if name == "" || f.Type != fileType {
+		if name == "" || f.Type != fileType || !f.IsExported() {
 			continue
 		}
 		if files := r.MultipartForm.File[name]; len(files) > 0 {
@@ -159,6 +163,15 @@ func bindMultipart(r *http.Request, req any) error {
 		}
 	}
 	return nil
+}
+
+// bodyError keeps *http.MaxBytesError and replaces any other parse error with errMalformedBody:
+// form and multipart parse errors quote the request bytes.
+func bodyError(where string, err error) error {
+	if mbe, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return fmt.Errorf("%s: %w", where, mbe)
+	}
+	return fmt.Errorf("%s: %w", where, errMalformedBody)
 }
 
 // numError drops the input that strconv quotes, keeping ErrSyntax or ErrRange.
