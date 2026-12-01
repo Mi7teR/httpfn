@@ -1,4 +1,4 @@
-module github.com/Mi7teR/endpoint
+module github.com/Mi7teR/httpfn
 
 go 1.27.3
 

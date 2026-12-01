@@ -1,4 +1,4 @@
-package endpoint_test
+package httpfn_test
 
 import (
 	"bytes"
@@ -13,9 +13,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/Mi7teR/endpoint"
-	"github.com/Mi7teR/endpoint/apperr"
-	"github.com/Mi7teR/endpoint/response"
+	"github.com/Mi7teR/httpfn"
+	"github.com/Mi7teR/httpfn/apperr"
+	"github.com/Mi7teR/httpfn/response"
 )
 
 type orderReq struct {
@@ -64,23 +64,23 @@ func do(h http.HandlerFunc, body string) *httptest.ResponseRecorder {
 
 func TestWrap(t *testing.T) {
 	l, _ := capture()
-	e := endpoint.New(endpoint.NewValidator(), l)
-	ok := endpoint.Wrap(e, func(_ context.Context, req *orderReq) (response.Response, error) {
+	e := httpfn.New(httpfn.NewValidator(), l)
+	ok := httpfn.Wrap(e, func(_ context.Context, req *orderReq) (response.Response, error) {
 		return response.JSON{Data: map[string]any{"amount": req.Amount}}, nil
 	})
-	failing := endpoint.Wrap(e, func(context.Context, *orderReq) (response.Response, error) {
+	failing := httpfn.Wrap(e, func(context.Context, *orderReq) (response.Response, error) {
 		return nil, apperr.New(apperr.KindRejected, "amount_exceeded", "amount exceeded")
 	})
-	crashing := endpoint.Wrap(e, func(context.Context, *orderReq) (response.Response, error) {
+	crashing := httpfn.Wrap(e, func(context.Context, *orderReq) (response.Response, error) {
 		return nil, errors.New("nil pointer somewhere")
 	})
-	empty := endpoint.Wrap(e, func(context.Context, *orderReq) (response.Response, error) {
+	empty := httpfn.Wrap(e, func(context.Context, *orderReq) (response.Response, error) {
 		return nil, nil //nolint:nilnil // nil response means 204, which this test checks
 	})
-	checked := endpoint.Wrap(e, func(context.Context, *checkedReq) (response.Response, error) {
+	checked := httpfn.Wrap(e, func(context.Context, *checkedReq) (response.Response, error) {
 		return response.Text{Body: "ok"}, nil
 	})
-	rejected := endpoint.Wrap(e, func(context.Context, *rejectedReq) (response.Response, error) {
+	rejected := httpfn.Wrap(e, func(context.Context, *rejectedReq) (response.Response, error) {
 		return response.Text{Body: "ok"}, nil
 	})
 
@@ -130,7 +130,7 @@ func TestWrapDoesNotLogRequestBytes(t *testing.T) {
 		} `json:"section"`
 	}
 	l, buf := capture()
-	h := endpoint.Wrap(endpoint.New(endpoint.NewValidator(), l),
+	h := httpfn.Wrap(httpfn.New(httpfn.NewValidator(), l),
 		func(context.Context, *sensitiveReq) (response.Response, error) { return response.Text{Body: "ok"}, nil })
 
 	w := do(h, `{"section":{"secret":"`+secret+`"}}`)
@@ -163,7 +163,7 @@ func TestLogFailure(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			l, buf := capture()
-			endpoint.New(endpoint.NewValidator(), l).LogFailure(context.Background(), tt.err)
+			httpfn.New(httpfn.NewValidator(), l).LogFailure(context.Background(), tt.err)
 			assert.Equal(t, tt.want, buf.String())
 		})
 	}
@@ -175,8 +175,8 @@ func TestWrapServeMuxPath(t *testing.T) {
 		Lang string `          form:"lang"`
 	}
 	l, _ := capture()
-	e := endpoint.New(endpoint.NewValidator(), l)
-	h := endpoint.Wrap(e, func(_ context.Context, r *getReq) (response.Response, error) {
+	e := httpfn.New(httpfn.NewValidator(), l)
+	h := httpfn.Wrap(e, func(_ context.Context, r *getReq) (response.Response, error) {
 		return response.JSON{Data: map[string]any{"id": r.ID, "lang": r.Lang}}, nil
 	})
 	mux := http.NewServeMux()
@@ -202,7 +202,7 @@ func TestNewNilLogger(t *testing.T) {
 	slog.SetDefault(l)
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	h := endpoint.Wrap(endpoint.New(endpoint.NewValidator(), nil),
+	h := httpfn.Wrap(httpfn.New(httpfn.NewValidator(), nil),
 		func(context.Context, *orderReq) (response.Response, error) { return nil, errors.New("boom") })
 	w := do(h, `{"amount":5,"order_id":"o"}`)
 
@@ -213,7 +213,7 @@ func TestNewNilLogger(t *testing.T) {
 func TestWrapWriteFailure(t *testing.T) {
 	tmpl := template.Must(template.New("p").Parse(`{{template "nope"}}`))
 	l, buf := capture()
-	h := endpoint.Wrap(endpoint.New(endpoint.NewValidator(), l),
+	h := httpfn.Wrap(httpfn.New(httpfn.NewValidator(), l),
 		func(context.Context, *orderReq) (response.Response, error) {
 			return response.Template{Tmpl: tmpl, Name: "p", Data: map[string]any{}}, nil
 		})
@@ -225,7 +225,7 @@ func TestWrapWriteFailure(t *testing.T) {
 
 func TestWrapValidateLogsCauseOnce(t *testing.T) {
 	l, buf := capture()
-	h := endpoint.Wrap(endpoint.New(endpoint.NewValidator(), l),
+	h := httpfn.Wrap(httpfn.New(httpfn.NewValidator(), l),
 		func(context.Context, *checkedReq) (response.Response, error) { return response.Text{Body: "ok"}, nil })
 	do(h, `{"a":2,"b":1}`)
 	const want = `level=INFO msg="request rejected" error_code=validation_error ` +
@@ -256,7 +256,7 @@ func (c *headerCounter) WriteHeader(code int) {
 
 func TestWrapWriteFailureAfterWrite(t *testing.T) {
 	l, buf := capture()
-	h := endpoint.Wrap(endpoint.New(endpoint.NewValidator(), l),
+	h := httpfn.Wrap(httpfn.New(httpfn.NewValidator(), l),
 		func(context.Context, *orderReq) (response.Response, error) { return partial{}, nil })
 	w := &headerCounter{ResponseRecorder: httptest.NewRecorder()}
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"amount":5,"order_id":"o"}`))
@@ -282,7 +282,7 @@ func (flushing) WriteTo(w http.ResponseWriter, _ *http.Request) error {
 
 func TestWrapResponseCanFlush(t *testing.T) {
 	l, buf := capture()
-	h := endpoint.Wrap(endpoint.New(endpoint.NewValidator(), l),
+	h := httpfn.Wrap(httpfn.New(httpfn.NewValidator(), l),
 		func(context.Context, *orderReq) (response.Response, error) { return flushing{}, nil })
 	w := do(h, `{"amount":5,"order_id":"o"}`)
 	assert.True(t, w.Flushed)
@@ -291,15 +291,15 @@ func TestWrapResponseCanFlush(t *testing.T) {
 }
 
 func TestWrapNonStructPanics(t *testing.T) {
-	e := endpoint.New(endpoint.NewValidator(), nil)
-	assert.PanicsWithValue(t, "endpoint: Wrap needs a struct request type, got int", func() {
-		endpoint.Wrap(e, func(context.Context, *int) (response.Response, error) { return response.Text{}, nil })
+	e := httpfn.New(httpfn.NewValidator(), nil)
+	assert.PanicsWithValue(t, "httpfn: Wrap needs a struct request type, got int", func() {
+		httpfn.Wrap(e, func(context.Context, *int) (response.Response, error) { return response.Text{}, nil })
 	})
 }
 
 func TestNewNilValidator(t *testing.T) {
 	l, _ := capture()
-	h := endpoint.Wrap(endpoint.New(nil, l),
+	h := httpfn.Wrap(httpfn.New(nil, l),
 		func(context.Context, *orderReq) (response.Response, error) { return response.Text{Body: "ok"}, nil })
 	w := do(h, `{"amount":0}`)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -308,7 +308,7 @@ func TestNewNilValidator(t *testing.T) {
 
 func TestWrapBodyTooLarge(t *testing.T) {
 	l, buf := capture()
-	h := endpoint.Wrap(endpoint.New(endpoint.NewValidator(), l),
+	h := httpfn.Wrap(httpfn.New(httpfn.NewValidator(), l),
 		func(context.Context, *orderReq) (response.Response, error) { return response.Text{Body: "ok"}, nil })
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"amount":5,"order_id":"o"}`))

@@ -12,7 +12,7 @@ import (
 const CodeValidation = "validation_error"
 
 // Validation writes validator errors as 400 with the failed fields. Field names come from the
-// validator's tag name function (endpoint.NewValidator uses path, form, then json tags).
+// validator's tag name function (httpfn.NewValidator uses path, form, then json tags).
 type Validation struct {
 	Err error
 }

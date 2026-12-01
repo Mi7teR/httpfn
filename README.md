@@ -1,12 +1,12 @@
-# endpoint
+# httpfn
 
-[![CI](https://github.com/Mi7teR/endpoint/actions/workflows/ci.yml/badge.svg)](https://github.com/Mi7teR/endpoint/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/Mi7teR/endpoint.svg)](https://pkg.go.dev/github.com/Mi7teR/endpoint)
+[![CI](https://github.com/Mi7teR/httpfn/actions/workflows/ci.yml/badge.svg)](https://github.com/Mi7teR/httpfn/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/Mi7teR/httpfn.svg)](https://pkg.go.dev/github.com/Mi7teR/httpfn)
 
-Typed HTTP handlers for Go: `endpoint.Wrap` turns `func(ctx, *T) (response.Response, error)` into an `http.HandlerFunc` that binds the request, validates it, calls your function and writes the response.
+Typed HTTP handlers for Go: `httpfn.Wrap` turns `func(ctx, *T) (response.Response, error)` into an `http.HandlerFunc` that binds the request, validates it, calls your function and writes the response.
 
 ```sh
-go get github.com/Mi7teR/endpoint
+go get github.com/Mi7teR/httpfn
 ```
 
 Requires Go 1.27.3 or newer.
@@ -18,8 +18,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/Mi7teR/endpoint"
-	"github.com/Mi7teR/endpoint/response"
+	"github.com/Mi7teR/httpfn"
+	"github.com/Mi7teR/httpfn/response"
 )
 
 type createOrder struct {
@@ -27,13 +27,13 @@ type createOrder struct {
 	Amount int    `json:"amount" validate:"required,gte=1"`
 }
 
-eps := endpoint.New(endpoint.NewValidator(), nil) // nil logger means slog.Default()
+eps := httpfn.New(httpfn.NewValidator(), nil) // nil logger means slog.Default()
 create := func(_ context.Context, req *createOrder) (response.Response, error) {
 	return response.JSON{Status: http.StatusCreated, Data: map[string]any{"id": req.ID, "amount": req.Amount}}, nil
 }
 
 mux := http.NewServeMux()
-mux.Handle("POST /orders/{id}", endpoint.Wrap(eps, create))
+mux.Handle("POST /orders/{id}", httpfn.Wrap(eps, create))
 ```
 
 `POST /orders/7` with body `{"amount":25}` answers `201` with `{"amount":25,"id":7}`. A handler that returns a nil response answers `204`.
@@ -56,7 +56,7 @@ Validation errors name fields by their `path`, `form` or `json` tag.
 For checks that tags cannot express, implement `Validatable`:
 
 ```go
-import "github.com/Mi7teR/endpoint/apperr"
+import "github.com/Mi7teR/httpfn/apperr"
 
 func (r *createOrder) Validate() error {
 	if r.Amount > 1_000_000 {
@@ -102,7 +102,7 @@ A request that cannot be parsed is answered `400 invalid_request`. A request tha
 
 ## Responses
 
-[`response`](https://pkg.go.dev/github.com/Mi7teR/endpoint/response) provides `JSON`, `Text`, `XML`, `Raw`, `Template`, `File` and `Redirect`; `Error` and `Validation` write the error responses above. Any type with `WriteTo(http.ResponseWriter, *http.Request) error` is a `response.Response`, so custom formats need no extra code.
+[`response`](https://pkg.go.dev/github.com/Mi7teR/httpfn/response) provides `JSON`, `Text`, `XML`, `Raw`, `Template`, `File` and `Redirect`; `Error` and `Validation` write the error responses above. Any type with `WriteTo(http.ResponseWriter, *http.Request) error` is a `response.Response`, so custom formats need no extra code.
 
 A custom `WriteTo` should build the whole body before it writes anything, as the built-in responses do. If it fails before the first write, the client gets `500 internal_error`; if it fails after, the status and part of the body are already sent, so the failure is only logged.
 

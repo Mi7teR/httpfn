@@ -23,7 +23,7 @@ import (
 
 	"github.com/go-playground/form"
 
-	"github.com/Mi7teR/endpoint/internal/safejson"
+	"github.com/Mi7teR/httpfn/internal/safejson"
 )
 
 const maxMultipartMem = 32 << 20

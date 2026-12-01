@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/Mi7teR/endpoint/apperr"
-	"github.com/Mi7teR/endpoint/response"
+	"github.com/Mi7teR/httpfn/apperr"
+	"github.com/Mi7teR/httpfn/response"
 )
 
 func serve(t *testing.T, resp response.Response) *httptest.ResponseRecorder {

@@ -1,13 +1,13 @@
-// Package endpoint turns a typed handler into an http.HandlerFunc: bind → validate → handle → write.
+// Package httpfn turns a typed handler into an http.HandlerFunc: bind → validate → handle → write.
 //
 // A handler is a plain function of a request struct:
 //
 //	func (h *Handler) Create(ctx context.Context, req *CreateRequest) (response.Response, error)
 //
-// and a route is one line: mux.Handle("POST /orders/{id}", endpoint.Wrap(eps, h.Create)).
+// and a route is one line: mux.Handle("POST /orders/{id}", httpfn.Wrap(eps, h.Create)).
 // Struct tags `validate` are checked first; a request that needs more implements Validatable.
 // Errors are *apperr.Error; anything else becomes 500 internal_error.
-package endpoint
+package httpfn
 
 import (
 	"context"
@@ -19,9 +19,9 @@ import (
 
 	"github.com/go-playground/validator/v10"
 
-	"github.com/Mi7teR/endpoint/apperr"
-	"github.com/Mi7teR/endpoint/binder"
-	"github.com/Mi7teR/endpoint/response"
+	"github.com/Mi7teR/httpfn/apperr"
+	"github.com/Mi7teR/httpfn/binder"
+	"github.com/Mi7teR/httpfn/response"
 )
 
 // CodeInvalidRequest is the error_code of a request that cannot be parsed.
@@ -89,7 +89,7 @@ func fieldName(f reflect.StructField) string {
 //     in which case the failure is only logged.
 func Wrap[T any](e *Endpoints, fn Func[T]) http.HandlerFunc {
 	if t := reflect.TypeFor[T](); t.Kind() != reflect.Struct {
-		panic("endpoint: Wrap needs a struct request type, got " + t.String())
+		panic("httpfn: Wrap needs a struct request type, got " + t.String())
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()

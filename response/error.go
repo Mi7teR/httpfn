@@ -3,7 +3,7 @@ package response
 import (
 	"net/http"
 
-	"github.com/Mi7teR/endpoint/apperr"
+	"github.com/Mi7teR/httpfn/apperr"
 )
 
 // ErrorBody is the body of every error response.
