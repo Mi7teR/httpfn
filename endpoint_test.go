@@ -35,6 +35,12 @@ func (r *checkedReq) Validate() error {
 	return nil
 }
 
+type rejectedReq struct{}
+
+func (*rejectedReq) Validate() error {
+	return apperr.New(apperr.KindRejected, "not_allowed", "not allowed")
+}
+
 func capture() (*slog.Logger, *bytes.Buffer) {
 	var buf bytes.Buffer
 	h := slog.NewTextHandler(&buf, &slog.HandlerOptions{
@@ -74,6 +80,9 @@ func TestWrap(t *testing.T) {
 	checked := endpoint.Wrap(e, func(context.Context, *checkedReq) (response.Response, error) {
 		return response.Text{Body: "ok"}, nil
 	})
+	rejected := endpoint.Wrap(e, func(context.Context, *rejectedReq) (response.Response, error) {
+		return response.Text{Body: "ok"}, nil
+	})
 
 	tests := []struct {
 		name     string
@@ -98,6 +107,8 @@ func TestWrap(t *testing.T) {
 			`{"error_code":"internal_error","error_message":"internal error"}`},
 		{"custom validate", checked, `{"a":2,"b":1}`, 400,
 			`{"error_code":"validation_error","error_message":"a must not exceed b"}`},
+		{"validate returns apperr as is", rejected, `{}`, 422,
+			`{"error_code":"not_allowed","error_message":"not allowed"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -210,4 +221,101 @@ func TestWrapWriteFailure(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.JSONEq(t, `{"error_code":"internal_error","error_message":"internal error"}`, w.Body.String())
 	assert.Contains(t, buf.String(), "write response")
+}
+
+func TestWrapValidateLogsCauseOnce(t *testing.T) {
+	l, buf := capture()
+	h := endpoint.Wrap(endpoint.New(endpoint.NewValidator(), l),
+		func(context.Context, *checkedReq) (response.Response, error) { return response.Text{Body: "ok"}, nil })
+	do(h, `{"a":2,"b":1}`)
+	const want = `level=INFO msg="request rejected" error_code=validation_error ` +
+		`error="validation_error: a must not exceed b"` + "\n"
+	assert.Equal(t, want, buf.String())
+}
+
+// partial writes a status and part of a body, then fails.
+type partial struct{}
+
+func (partial) WriteTo(w http.ResponseWriter, _ *http.Request) error {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("partial"))
+	return errors.New("stream broken")
+}
+
+// headerCounter counts WriteHeader calls.
+type headerCounter struct {
+	*httptest.ResponseRecorder
+
+	headers int
+}
+
+func (c *headerCounter) WriteHeader(code int) {
+	c.headers++
+	c.ResponseRecorder.WriteHeader(code)
+}
+
+func TestWrapWriteFailureAfterWrite(t *testing.T) {
+	l, buf := capture()
+	h := endpoint.Wrap(endpoint.New(endpoint.NewValidator(), l),
+		func(context.Context, *orderReq) (response.Response, error) { return partial{}, nil })
+	w := &headerCounter{ResponseRecorder: httptest.NewRecorder()}
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"amount":5,"order_id":"o"}`))
+	r.Header.Set("Content-Type", "application/json")
+	h(w, r)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "partial", w.Body.String())
+	assert.Equal(t, 1, w.headers)
+	assert.Contains(t, buf.String(), "write response")
+	assert.Contains(t, buf.String(), "stream broken")
+}
+
+// flushing writes a body and flushes it through http.ResponseController.
+type flushing struct{}
+
+func (flushing) WriteTo(w http.ResponseWriter, _ *http.Request) error {
+	if _, err := w.Write([]byte("chunk")); err != nil {
+		return err
+	}
+	return http.NewResponseController(w).Flush()
+}
+
+func TestWrapResponseCanFlush(t *testing.T) {
+	l, buf := capture()
+	h := endpoint.Wrap(endpoint.New(endpoint.NewValidator(), l),
+		func(context.Context, *orderReq) (response.Response, error) { return flushing{}, nil })
+	w := do(h, `{"amount":5,"order_id":"o"}`)
+	assert.True(t, w.Flushed)
+	assert.Equal(t, "chunk", w.Body.String())
+	assert.Empty(t, buf.String())
+}
+
+func TestWrapNonStructPanics(t *testing.T) {
+	e := endpoint.New(endpoint.NewValidator(), nil)
+	assert.PanicsWithValue(t, "endpoint: Wrap needs a struct request type, got int", func() {
+		endpoint.Wrap(e, func(context.Context, *int) (response.Response, error) { return response.Text{}, nil })
+	})
+}
+
+func TestNewNilValidator(t *testing.T) {
+	l, _ := capture()
+	h := endpoint.Wrap(endpoint.New(nil, l),
+		func(context.Context, *orderReq) (response.Response, error) { return response.Text{Body: "ok"}, nil })
+	w := do(h, `{"amount":0}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), `"field":"order_id"`)
+}
+
+func TestWrapBodyTooLarge(t *testing.T) {
+	l, buf := capture()
+	h := endpoint.Wrap(endpoint.New(endpoint.NewValidator(), l),
+		func(context.Context, *orderReq) (response.Response, error) { return response.Text{Body: "ok"}, nil })
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"amount":5,"order_id":"o"}`))
+	r.Header.Set("Content-Type", "application/json")
+	http.MaxBytesHandler(h, 8).ServeHTTP(w, r)
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+	assert.JSONEq(t, `{"error_code":"request_too_large","error_message":"request body too large"}`, w.Body.String())
+	assert.Contains(t, buf.String(), "error_code=request_too_large")
 }

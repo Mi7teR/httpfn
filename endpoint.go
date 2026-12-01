@@ -27,7 +27,10 @@ import (
 // CodeInvalidRequest is the error_code of a request that cannot be parsed.
 const CodeInvalidRequest = "invalid_request"
 
-// Func handles a bound and validated request. A nil response means 204.
+// CodeRequestTooLarge is the error_code of a request whose body is over the http.MaxBytesHandler cap.
+const CodeRequestTooLarge = "request_too_large"
+
+// Func handles a bound and validated request. T must be a struct. A nil response means 204.
 type Func[T any] func(ctx context.Context, req *T) (response.Response, error)
 
 // Validatable is implemented by requests that need checks beyond struct tags.
@@ -43,8 +46,11 @@ type Endpoints struct {
 }
 
 // New returns Endpoints that validate requests with v and log failures to l.
-// A nil l means slog.Default().
+// A nil v means NewValidator(); a nil l means slog.Default().
 func New(v *validator.Validate, l *slog.Logger) *Endpoints {
+	if v == nil {
+		v = NewValidator()
+	}
 	if l == nil {
 		l = slog.Default()
 	}
@@ -69,11 +75,33 @@ func fieldName(f reflect.StructField) string {
 	return f.Name
 }
 
-// Wrap builds an http.HandlerFunc from fn.
+// Wrap builds an http.HandlerFunc from fn. T must be a struct; Wrap panics otherwise.
+//
+// The handler binds the request into a *T (binder.BindRequest), checks its `validate` tags, then
+// calls Validate if *T is Validatable, then calls fn and writes the response it returns:
+//   - a request that cannot be parsed: 400 invalid_request;
+//   - a body over the http.MaxBytesHandler cap: 413 request_too_large;
+//   - failed `validate` tags: 400 validation_error with the failed fields;
+//   - a plain error from Validate: 400 validation_error with the error text as the message;
+//   - an *apperr.Error from Validate or fn: the status of its kind; any other error from fn: 500;
+//   - a nil response: 204;
+//   - a response that fails to write: 500 internal_error, unless it has written something already,
+//     in which case the failure is only logged.
 func Wrap[T any](e *Endpoints, fn Func[T]) http.HandlerFunc {
+	if t := reflect.TypeFor[T](); t.Kind() != reflect.Struct {
+		panic("endpoint: Wrap needs a struct request type, got " + t.String())
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		req, err := binder.BindRequest[T](r)
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			e.log.InfoContext(ctx, "request rejected", "error_code", CodeRequestTooLarge, "error", err)
+			e.write(w, r, response.JSON{
+				Status: http.StatusRequestEntityTooLarge,
+				Data:   response.ErrorBody{ErrorCode: CodeRequestTooLarge, ErrorMessage: "request body too large"},
+			})
+			return
+		}
 		if err != nil {
 			e.writeError(w, r, apperr.Wrap(apperr.KindInvalid, CodeInvalidRequest, "invalid request", err))
 			return
@@ -110,7 +138,7 @@ func asValidation(err error) error {
 	if ae, ok := errors.AsType[*apperr.Error](err); ok {
 		return ae
 	}
-	return apperr.Wrap(apperr.KindInvalid, response.CodeValidation, err.Error(), err)
+	return apperr.New(apperr.KindInvalid, response.CodeValidation, err.Error())
 }
 
 // LogFailure logs err of a request: kinds answered with 5xx as errors, others as rejections. Handlers
@@ -129,16 +157,47 @@ func (e *Endpoints) writeError(w http.ResponseWriter, r *http.Request, err error
 	e.write(w, r, response.Error{Err: apperr.From(err)})
 }
 
-// write sends resp. Responses write nothing before they can fail, so on a failure the error
-// response still fits into the untouched writer.
+// write sends resp. If resp fails before writing anything, the client gets 500 internal_error;
+// if it has written already, an error body would corrupt the response, so the failure is only logged.
 func (e *Endpoints) write(w http.ResponseWriter, r *http.Request, resp response.Response) {
-	err := resp.WriteTo(w, r)
+	tw := &trackingWriter{ResponseWriter: w}
+	err := resp.WriteTo(tw, r)
 	if err == nil {
 		return
 	}
 	ctx := r.Context()
 	e.log.ErrorContext(ctx, "write response", "error", err)
+	if tw.wrote {
+		return
+	}
 	if err = (response.Error{Err: err}).WriteTo(w, r); err != nil {
 		e.log.ErrorContext(ctx, "write error response", "error", err)
 	}
 }
+
+// trackingWriter records whether a response has started. Unwrap lets http.ResponseController reach
+// the features of the underlying writer.
+type trackingWriter struct {
+	http.ResponseWriter
+
+	wrote bool
+}
+
+func (t *trackingWriter) WriteHeader(code int) {
+	t.wrote = true
+	t.ResponseWriter.WriteHeader(code)
+}
+
+func (t *trackingWriter) Write(b []byte) (int, error) {
+	t.wrote = true
+	return t.ResponseWriter.Write(b)
+}
+
+// FlushError is what http.ResponseController.Flush calls; a flush sends the headers, so it counts
+// as written.
+func (t *trackingWriter) FlushError() error {
+	t.wrote = true
+	return http.NewResponseController(t.ResponseWriter).Flush()
+}
+
+func (t *trackingWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
