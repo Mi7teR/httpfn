@@ -9,6 +9,7 @@
 //	e.POST("/orders/:id", echofn.Handler(httpfn.Wrap(eps, handle)))
 //
 // Build the router with UnescapePathParamValues: true. Without it echo returns
-// raw (still percent-encoded) values for paths with an encoded slash such as
+// raw (still percent-encoded) values whenever the request's raw path differs
+// from Go's canonical encoding, for example /items/user%40x.com or
 // /items/a%2Fb, unlike http.ServeMux.
 package echofn

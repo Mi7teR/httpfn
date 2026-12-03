@@ -143,7 +143,7 @@ func TestHandler(t *testing.T) {
 	}
 }
 
-// Encoded slashes make echo match on URL.RawPath and hand out raw values unless
+// A non-canonical encoding (%2F, %40) makes echo match on URL.RawPath and hand out raw values unless
 // RouterConfig.UnescapePathParamValues is set; ServeMux returns decoded values.
 func TestEscapedSlash(t *testing.T) {
 	t.Parallel()
@@ -156,7 +156,9 @@ func TestEscapedSlash(t *testing.T) {
 	}{
 		{"unescaping router, %2F", true, "/items/a%2Fb", "a/b"},
 		{"unescaping router, no double decode", true, "/items/a%252Fb", "a%2Fb"},
+		{"unescaping router, %40", true, "/items/user%40x.com", "user@x.com"},
 		{"default router hands raw value", false, "/items/a%2Fb", "a%2Fb"},
+		{"default router hands raw %40", false, "/items/user%40x.com", "user%40x.com"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

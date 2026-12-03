@@ -15,6 +15,6 @@ e.GET("/orders/:id", echofn.Handler(httpfn.Wrap(eps, find)))
 e.Start(":8080")
 ```
 
-Build the router with `UnescapePathParamValues: true` as above. Without it echo hands over raw, still percent-encoded values for paths with an encoded slash such as `/items/a%2Fb`, unlike `http.ServeMux`.
+Build the router with `UnescapePathParamValues: true` as above. Without it echo hands over raw, still percent-encoded values whenever the request's raw path differs from Go's canonical encoding, for example `/items/user%40x.com` or `/items/a%2Fb`, unlike `http.ServeMux`.
 
 See the [root README](../README.md) for the complete example and the notes on every router.
