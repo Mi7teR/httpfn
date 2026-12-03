@@ -63,7 +63,10 @@ func serve(t *testing.T, h fasthttp.RequestHandler) *fasthttp.Client {
 		_ = ln.Close()
 		<-done
 	})
-	return &fasthttp.Client{Dial: func(string) (net.Conn, error) { return ln.Dial() }}
+	return &fasthttp.Client{Dial: func(string) (net.Conn, error) { return ln.Dial() },
+		// keep %2F etc. as written; the default client rewrites /a%2Fb to /a/b
+		DisablePathNormalizing: true,
+	}
 }
 
 func do(t *testing.T, c *fasthttp.Client, method, target, body string) (int, []byte) {
@@ -138,7 +141,7 @@ func TestHandler(t *testing.T) {
 			wantID:   0,
 			wantNote: "x",
 		},
-		{name: "unreserved item", method: http.MethodGet, target: "/items/ab", status: 200, wantName: "ab"},
+		{name: "escaped segment", method: http.MethodGet, target: "/items/a%20b", status: 200, wantName: "a b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -165,33 +168,26 @@ func TestHandler(t *testing.T) {
 	}
 }
 
-// fasthttp normalises the request path before the router sees it: an encoded
-// slash is decoded into a real one, so the router splits the segment and
-// answers 404 (like gin). Other escapes stay percent-encoded in params and
-// fasthttp/router has no option to decode them, unlike http.ServeMux. The
-// adapter passes values through untouched, so it never double-decodes.
+// fasthttp/router matches the raw path and stores params percent-encoded; the
+// adapter unescapes each value exactly once, like http.ServeMux.
 func TestEscapedSegments(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name   string
 		target string
-		status int
 		want   string
 	}{
-		{"space stays raw", "/items/a%20b", http.StatusOK, "a%20b"},
-		{"encoded slash is 404", "/items/a%2Fb", http.StatusNotFound, ""},
-		{"no double decode", "/items/a%2520b", http.StatusOK, "a%2520b"},
-		{"no double decode of slash", "/items/a%252Fb", http.StatusOK, "a%252Fb"},
+		{"space", "/items/a%20b", "a b"},
+		{"encoded slash", "/items/a%2Fb", "a/b"},
+		{"no double decode", "/items/a%2520b", "a%20b"},
+		{"no double decode of slash", "/items/a%252Fb", "a%2Fb"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			code, body := do(t, serve(t, newRouter().Handler), http.MethodGet, tt.target, "")
-			require.Equal(t, tt.status, code, string(body))
-			if tt.status != http.StatusOK {
-				return
-			}
+			require.Equal(t, http.StatusOK, code, string(body))
 			var got item
 			require.NoError(t, json.Unmarshal(body, &got))
 			assert.Equal(t, tt.want, got.Name)
@@ -221,6 +217,7 @@ func TestSequentialRequests(t *testing.T) {
 func TestParamsAreCopied(t *testing.T) {
 	t.Parallel()
 
+	// Deliberately unsafe: stands in for a router that stores params zero-copy.
 	buf := []byte("42")
 	var got string
 	inner := func(_ http.ResponseWriter, r *http.Request) {
