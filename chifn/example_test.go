@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Mi7teR/httpfn"
+	"github.com/Mi7teR/httpfn/chifn"
 	"github.com/Mi7teR/httpfn/response"
 )
 
@@ -23,7 +24,7 @@ func Example() {
 	}
 
 	r := chi.NewRouter()
-	r.Get("/orders/{id}", httpfn.Wrap(eps, get))
+	r.Get("/orders/{id}", chifn.Handler(httpfn.Wrap(eps, get)))
 
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/orders/7", nil))

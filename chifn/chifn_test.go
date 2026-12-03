@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Mi7teR/httpfn"
+	"github.com/Mi7teR/httpfn/chifn"
 	"github.com/Mi7teR/httpfn/response"
 )
 
@@ -27,6 +28,11 @@ type item struct {
 	Name string `json:"name" path:"name"`
 }
 
+type pair struct {
+	A string `json:"a" path:"a"`
+	B string `json:"b" path:"b"`
+}
+
 func handle(_ context.Context, req *order) (response.Response, error) {
 	return response.JSON{Status: http.StatusOK, Data: req}, nil
 }
@@ -35,12 +41,17 @@ func handleItem(_ context.Context, req *item) (response.Response, error) {
 	return response.JSON{Status: http.StatusOK, Data: req}, nil
 }
 
+func handlePair(_ context.Context, req *pair) (response.Response, error) {
+	return response.JSON{Status: http.StatusOK, Data: req}, nil
+}
+
 func newRouter() http.Handler {
 	eps := httpfn.New(httpfn.NewValidator(), nil)
 	r := chi.NewRouter()
-	r.Post("/orders/{id}", httpfn.Wrap(eps, handle))
-	r.Post("/plain", httpfn.Wrap(eps, handle))
-	r.Get("/items/{name}", httpfn.Wrap(eps, handleItem))
+	r.Post("/orders/{id}", chifn.Handler(httpfn.Wrap(eps, handle)))
+	r.Post("/plain", chifn.Handler(httpfn.Wrap(eps, handle)))
+	r.Get("/items/{name}", chifn.Handler(httpfn.Wrap(eps, handleItem)))
+	r.Get("/x/{a}/{b}", chifn.Handler(httpfn.Wrap(eps, handlePair)))
 	return r
 }
 
@@ -106,6 +117,21 @@ func TestHandler(t *testing.T) {
 		},
 		{name: "escaped segment", method: http.MethodGet, target: "/items/a%20b", status: 200, wantName: "a b"},
 		{name: "no double decode", method: http.MethodGet, target: "/items/a%2520b", status: 200, wantName: "a%20b"},
+		{name: "encoded slash", method: http.MethodGet, target: "/items/a%2Fb", status: 200, wantName: "a/b"},
+		{
+			name:     "encoded at sign",
+			method:   http.MethodGet,
+			target:   "/items/user%40x.com",
+			status:   200,
+			wantName: "user@x.com",
+		},
+		{
+			name:     "encoded slash, no double decode",
+			method:   http.MethodGet,
+			target:   "/items/a%252Fb",
+			status:   200,
+			wantName: "a%2Fb",
+		},
 		{
 			name:     "route without params",
 			method:   http.MethodPost,
@@ -139,4 +165,32 @@ func TestHandler(t *testing.T) {
 			assert.Equal(t, tt.wantName, got.Name)
 		})
 	}
+}
+
+// Once RawPath is set every segment of the request stays encoded in chi, so
+// each one must be unescaped, not only the one that made Go set RawPath.
+func TestTwoSegments(t *testing.T) {
+	t.Parallel()
+
+	w := do(t, http.MethodGet, "/x/a%20b/c%2Fd", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var got pair
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, pair{A: "a b", B: "c/d"}, got)
+}
+
+// Plain chi binds the raw value when RawPath is set: this is why Handler exists.
+func TestPlainChiBindsRaw(t *testing.T) {
+	t.Parallel()
+
+	eps := httpfn.New(httpfn.NewValidator(), nil)
+	r := chi.NewRouter()
+	r.Get("/items/{name}", httpfn.Wrap(eps, handleItem))
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/items/a%2Fb", nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var got item
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, "a%2Fb", got.Name)
 }
