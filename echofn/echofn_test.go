@@ -36,16 +36,17 @@ func handleItem(_ context.Context, req *item) (response.Response, error) {
 	return response.JSON{Status: http.StatusOK, Data: req}, nil
 }
 
-func newRouter() http.Handler {
+// newRouter builds an echo router; unescape sets RouterConfig.UnescapePathParamValues.
+func newRouter(unescape bool) http.Handler {
 	eps := httpfn.New(httpfn.NewValidator(), nil)
-	r := echo.New()
+	r := echo.NewWithConfig(echo.Config{Router: echo.NewRouter(echo.RouterConfig{UnescapePathParamValues: unescape})})
 	r.Add(http.MethodPost, "/orders/:id", echofn.Handler(httpfn.Wrap(eps, handle)))
 	r.Add(http.MethodPost, "/plain", echofn.Handler(httpfn.Wrap(eps, handle)))
 	r.Add(http.MethodGet, "/items/:name", echofn.Handler(httpfn.Wrap(eps, handleItem)))
 	return r
 }
 
-func do(t *testing.T, method, target, body string) *httptest.ResponseRecorder {
+func do(t *testing.T, unescape bool, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	var rd io.Reader
 	if body != "" {
@@ -54,7 +55,7 @@ func do(t *testing.T, method, target, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, rd)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	newRouter().ServeHTTP(w, req)
+	newRouter(unescape).ServeHTTP(w, req)
 	return w
 }
 
@@ -120,7 +121,7 @@ func TestHandler(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			w := do(t, tt.method, tt.target, tt.body)
+			w := do(t, true, tt.method, tt.target, tt.body)
 			require.Equal(t, tt.status, w.Code, w.Body.String())
 
 			// the router must not append its own error page: exactly one JSON value
@@ -138,6 +139,33 @@ func TestHandler(t *testing.T) {
 			assert.Equal(t, tt.wantID, got.ID)
 			assert.Equal(t, tt.wantNote, got.Note)
 			assert.Equal(t, tt.wantName, got.Name)
+		})
+	}
+}
+
+// Encoded slashes make echo match on URL.RawPath and hand out raw values unless
+// RouterConfig.UnescapePathParamValues is set; ServeMux returns decoded values.
+func TestEscapedSlash(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		unescape bool
+		target   string
+		want     string
+	}{
+		{"unescaping router, %2F", true, "/items/a%2Fb", "a/b"},
+		{"unescaping router, no double decode", true, "/items/a%252Fb", "a%2Fb"},
+		{"default router hands raw value", false, "/items/a%2Fb", "a%2Fb"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := do(t, tt.unescape, http.MethodGet, tt.target, "")
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var got item
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+			assert.Equal(t, tt.want, got.Name)
 		})
 	}
 }

@@ -8,7 +8,12 @@ import (
 
 // Handler adapts an http.HandlerFunc (for example the result of httpfn.Wrap)
 // to an echo.HandlerFunc. Every echo route parameter is exposed through
-// r.PathValue. echo already unescapes the values, so they are passed as is.
+// r.PathValue exactly as echo reports them; the adapter never unescapes, so it
+// cannot double-decode. echo matches on URL.RawPath when it is set (for example
+// for an encoded slash, /items/a%2Fb) and then returns raw values unless the
+// router is built with UnescapePathParamValues: true, as in
+// echo.NewWithConfig(echo.Config{Router: echo.NewRouter(echo.RouterConfig{UnescapePathParamValues: true})}).
+// Use that to get the same values as http.ServeMux.
 // The handler always returns nil: httpfn writes the whole response, so echo's
 // error handler must not write a second body.
 func Handler(h http.HandlerFunc) echo.HandlerFunc {
