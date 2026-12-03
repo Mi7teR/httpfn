@@ -14,6 +14,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/valyala/fasthttp"
 
 	"github.com/Mi7teR/httpfn"
 	"github.com/Mi7teR/httpfn/fiberfn"
@@ -197,4 +198,30 @@ func TestSequentialRequests(t *testing.T) {
 		require.NoError(t, json.Unmarshal(body, &got))
 		assert.Equal(t, id, got.ID)
 	}
+}
+
+type ctxKey struct{}
+
+// After the bridge r.Context() is the *fasthttp.RequestCtx itself: a context
+// stored with c.SetContext is not what the handler sees.
+func TestContextIsRequestCtx(t *testing.T) {
+	t.Parallel()
+
+	var isCtx bool
+	var viaValue any
+	inner := func(_ http.ResponseWriter, r *http.Request) {
+		_, isCtx = r.Context().(*fasthttp.RequestCtx)
+		viaValue = r.Context().Value(ctxKey{})
+	}
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error {
+		c.SetContext(context.WithValue(c.Context(), ctxKey{}, "v"))
+		return c.Next()
+	})
+	app.Get("/", fiberfn.Handler(inner))
+
+	code, _ := do(t, app, http.MethodGet, "/", "")
+	require.Equal(t, http.StatusOK, code)
+	assert.True(t, isCtx)
+	assert.Nil(t, viaValue)
 }
