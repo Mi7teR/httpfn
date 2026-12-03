@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"unsafe"
 
@@ -280,4 +281,18 @@ func TestContextIsRequestCtx(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	assert.True(t, isCtx)
 	assert.Equal(t, "v", viaValue)
+}
+
+// An invalid escape never reaches the handler: fasthttpadaptor cannot build a
+// net/http request from it and answers 500 itself.
+func TestInvalidEscape(t *testing.T) {
+	t.Parallel()
+
+	var called atomic.Bool
+	r := router.New()
+	r.GET("/items/{name}", fasthttpfn.Handler(func(http.ResponseWriter, *http.Request) { called.Store(true) }))
+
+	code, body := do(t, serve(t, r.Handler), http.MethodGet, "/items/a%zzb", "")
+	assert.Equal(t, http.StatusInternalServerError, code, string(body))
+	assert.False(t, called.Load())
 }
