@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Mi7teR/httpfn"
-	"github.com/Mi7teR/httpfn/chifn"
 	"github.com/Mi7teR/httpfn/response"
 )
 
@@ -48,10 +47,10 @@ func handlePair(_ context.Context, req *pair) (response.Response, error) {
 func newRouter() http.Handler {
 	eps := httpfn.New(httpfn.NewValidator(), nil)
 	r := chi.NewRouter()
-	r.Post("/orders/{id}", chifn.Handler(httpfn.Wrap(eps, handle)))
-	r.Post("/plain", chifn.Handler(httpfn.Wrap(eps, handle)))
-	r.Get("/items/{name}", chifn.Handler(httpfn.Wrap(eps, handleItem)))
-	r.Get("/x/{a}/{b}", chifn.Handler(httpfn.Wrap(eps, handlePair)))
+	r.Post("/orders/{id}", httpfn.Wrap(eps, handle))
+	r.Post("/plain", httpfn.Wrap(eps, handle))
+	r.Get("/items/{name}", httpfn.Wrap(eps, handleItem))
+	r.Get("/x/{a}/{b}", httpfn.Wrap(eps, handlePair))
 	return r
 }
 
@@ -68,7 +67,7 @@ func do(t *testing.T, method, target, body string) *httptest.ResponseRecorder {
 	return w
 }
 
-func TestHandler(t *testing.T) {
+func TestBinding(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -117,21 +116,15 @@ func TestHandler(t *testing.T) {
 		},
 		{name: "escaped segment", method: http.MethodGet, target: "/items/a%20b", status: 200, wantName: "a b"},
 		{name: "no double decode", method: http.MethodGet, target: "/items/a%2520b", status: 200, wantName: "a%20b"},
-		{name: "encoded slash", method: http.MethodGet, target: "/items/a%2Fb", status: 200, wantName: "a/b"},
 		{
-			name:     "encoded at sign",
-			method:   http.MethodGet,
-			target:   "/items/user%40x.com",
-			status:   200,
-			wantName: "user@x.com",
-		},
-		{
-			name:     "encoded slash, no double decode",
+			name:     "percent and slash, canonical encoding",
 			method:   http.MethodGet,
 			target:   "/items/a%252Fb",
 			status:   200,
 			wantName: "a%2Fb",
 		},
+		{name: "escaped segment", method: http.MethodGet, target: "/items/a%20b", status: 200, wantName: "a b"},
+		{name: "no double decode", method: http.MethodGet, target: "/items/a%2520b", status: 200, wantName: "a%20b"},
 		{
 			name:     "route without params",
 			method:   http.MethodPost,
@@ -167,30 +160,34 @@ func TestHandler(t *testing.T) {
 	}
 }
 
-// Once RawPath is set every segment of the request stays encoded in chi, so
-// each one must be unescaped, not only the one that made Go set RawPath.
-func TestTwoSegments(t *testing.T) {
+// When the request path uses an encoding Go would not produce itself, Go sets
+// r.URL.RawPath, chi routes on it and every path value of that request stays
+// percent-encoded, unlike http.ServeMux.
+// Pinned on purpose: this is what chi really binds, not what http.ServeMux does.
+func TestRawPathValues(t *testing.T) {
 	t.Parallel()
 
-	w := do(t, http.MethodGet, "/x/a%20b/c%2Fd", "")
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var got pair
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
-	assert.Equal(t, pair{A: "a b", B: "c/d"}, got)
-}
-
-// Plain chi binds the raw value when RawPath is set: this is why Handler exists.
-func TestPlainChiBindsRaw(t *testing.T) {
-	t.Parallel()
-
-	eps := httpfn.New(httpfn.NewValidator(), nil)
-	r := chi.NewRouter()
-	r.Get("/items/{name}", httpfn.Wrap(eps, handleItem))
-
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/items/a%2Fb", nil))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var got item
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
-	assert.Equal(t, "a%2Fb", got.Name)
+	tests := []struct {
+		name   string
+		target string
+		want   map[string]string
+	}{
+		{name: "encoded slash", target: "/items/a%2Fb", want: map[string]string{"name": "a%2Fb"}},
+		{name: "encoded at sign", target: "/items/user%40x.com", want: map[string]string{"name": "user%40x.com"}},
+		{
+			name:   "every segment stays raw",
+			target: "/x/a%20b/c%2Fd",
+			want:   map[string]string{"a": "a%20b", "b": "c%2Fd"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := do(t, http.MethodGet, tt.target, "")
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var got map[string]string
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }

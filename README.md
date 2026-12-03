@@ -209,11 +209,11 @@ A custom `WriteTo` should build the whole body before it writes anything, as the
 
 ## Routers
 
-`httpfn.Wrap` returns an `http.HandlerFunc` and reads path values with `r.PathValue`, so it works with `http.ServeMux` as is. chi sets `r.PathValue` too, but hands over percent-encoded values for some requests; other routers keep path parameters in their own context. A small adapter module per router fixes that. Each adapter is a separate module, so the core pulls in no router dependency.
+`httpfn.Wrap` returns an `http.HandlerFunc` and reads path values with `r.PathValue`, so it works with `http.ServeMux` as is. chi sets `r.PathValue` too, so it needs no adapter; the other routers keep path parameters in their own context, and a small adapter module per router fixes that. Each adapter is a separate module, so the core pulls in no router dependency.
 
 | Router | Module | Install |
 |---|---|---|
-| [chi](https://github.com/go-chi/chi) v5.1.0+ | [`chifn`](chifn) | `go get github.com/Mi7teR/httpfn/chifn` |
+| [chi](https://github.com/go-chi/chi) v5.1.0+ | none, mount `httpfn.Wrap` directly | |
 | [gin](https://github.com/gin-gonic/gin) | [`ginfn`](ginfn) | `go get github.com/Mi7teR/httpfn/ginfn` |
 | [echo](https://github.com/labstack/echo) v5 | [`echofn`](echofn) | `go get github.com/Mi7teR/httpfn/echofn` |
 | [fasthttp](https://github.com/valyala/fasthttp) + [fasthttp/router](https://github.com/fasthttp/router) | [`fasthttpfn`](fasthttpfn) | `go get github.com/Mi7teR/httpfn/fasthttpfn` |
@@ -236,7 +236,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Mi7teR/httpfn"
-	"github.com/Mi7teR/httpfn/chifn"
 	"github.com/Mi7teR/httpfn/response"
 )
 
@@ -252,13 +251,13 @@ func main() {
 	eps := httpfn.New(httpfn.NewValidator(), nil)
 
 	r := chi.NewRouter()
-	r.Get("/orders/{id}", chifn.Handler(httpfn.Wrap(eps, find)))
+	r.Get("/orders/{id}", httpfn.Wrap(eps, find))
 
 	log.Fatal(http.ListenAndServe(":8080", r))
 }
 ```
 
-Use chi v5.1.0 or newer, the first release that sets `r.PathValue`. chi routes on `r.URL.RawPath` whenever Go sets it, that is when the client's encoding differs from Go's canonical one (`%2F`, `%40` from `encodeURIComponent`, lowercase hex), and then hands over every parameter of that request still percent-encoded. `chifn.Handler` unescapes them once in exactly that case, so `/items/a%2Fb` binds `a/b` and `/items/user%40x.com` binds `user@x.com`, as with `http.ServeMux`.
+Use chi v5.1.0 or newer, the first release that sets `r.PathValue`; there is no adapter, mount `httpfn.Wrap` directly. chi decodes path values like `http.ServeMux` (`/items/a%20b` gives `a b`) unless the request path uses an encoding Go would not produce itself, for example `%2F`, `%40` from `encodeURIComponent` or lowercase hex. Then `r.URL.RawPath` is set, chi routes on it, and every path value of that request arrives percent-encoded: `/items/user%40x.com` binds `user%40x.com`, `/items/a%2Fb` binds `a%2Fb`. If a handler needs the decoded text, it can `url.PathUnescape` such fields itself.
 
 ### gin
 

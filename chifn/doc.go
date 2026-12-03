@@ -1,12 +1,13 @@
-// Package chifn adapts httpfn handlers to chi v5 (v5.1.0 or newer).
-//
-// chi sets r.PathValue itself, but it routes on r.URL.RawPath whenever that is
-// set and then hands over raw, still percent-encoded values. Go sets RawPath
-// when the client's encoding differs from the canonical one, for example
-// /items/a%2Fb or /items/user%40x.com, and then every parameter of that
-// request stays encoded, unlike http.ServeMux. Handler unescapes them once in
-// exactly that case:
+// Package chifn exports nothing. chi v5.1.0 or newer needs no adapter for
+// httpfn: mount httpfn.Wrap directly,
 //
 //	r := chi.NewRouter()
-//	r.Post("/orders/{id}", chifn.Handler(httpfn.Wrap(eps, handle)))
+//	r.Post("/orders/{id}", httpfn.Wrap(eps, handle))
+//
+// chi decodes path values like http.ServeMux unless the request path uses an
+// encoding Go would not produce itself, for example %2F, %40 from
+// encodeURIComponent or lowercase hex. Then r.URL.RawPath is set, chi routes on
+// it and every path value of that request arrives percent-encoded, for example
+// user%40x.com. A handler that needs the decoded text can url.PathUnescape such
+// fields itself. The tests in this module pin this behaviour.
 package chifn
