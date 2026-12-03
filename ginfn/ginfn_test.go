@@ -142,3 +142,32 @@ func TestHandler(t *testing.T) {
 		})
 	}
 }
+
+// gin decodes the path before matching with its default settings: an encoded
+// slash splits the segment and does not match, a double-encoded one is decoded once.
+func TestEscapedSlash(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		target string
+		status int
+		want   string
+	}{
+		{"%2F is 404", "/items/a%2Fb", http.StatusNotFound, ""},
+		{"no double decode", "/items/a%252Fb", http.StatusOK, "a%2Fb"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := do(t, http.MethodGet, tt.target, "")
+			require.Equal(t, tt.status, w.Code, w.Body.String())
+			if tt.status != http.StatusOK {
+				return
+			}
+			var got item
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+			assert.Equal(t, tt.want, got.Name)
+		})
+	}
+}
