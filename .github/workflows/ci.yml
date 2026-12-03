@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [., chifn, ginfn]
+        module: [., chifn, ginfn, echofn]
     defaults:
       run:
         working-directory: ${{ matrix.module }}
@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [., chifn, ginfn]
+        module: [., chifn, ginfn, echofn]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
