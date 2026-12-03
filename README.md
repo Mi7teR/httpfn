@@ -209,11 +209,11 @@ A custom `WriteTo` should build the whole body before it writes anything, as the
 
 ## Routers
 
-`httpfn.Wrap` returns an `http.HandlerFunc` and reads path values with `r.PathValue`, so it works with `http.ServeMux` and chi as is. Other routers keep path parameters in their own context; a small adapter module copies them into `r.PathValue`. Each adapter is a separate module, so the core pulls in no router dependency.
+`httpfn.Wrap` returns an `http.HandlerFunc` and reads path values with `r.PathValue`, so it works with `http.ServeMux` as is. chi sets `r.PathValue` too, but hands over percent-encoded values for some requests; other routers keep path parameters in their own context. A small adapter module per router fixes that. Each adapter is a separate module, so the core pulls in no router dependency.
 
 | Router | Module | Install |
 |---|---|---|
-| [chi](https://github.com/go-chi/chi) v5 | none, mount `httpfn.Wrap` directly | `go get github.com/go-chi/chi/v5` |
+| [chi](https://github.com/go-chi/chi) v5.1.0+ | [`chifn`](chifn) | `go get github.com/Mi7teR/httpfn/chifn` |
 | [gin](https://github.com/gin-gonic/gin) | [`ginfn`](ginfn) | `go get github.com/Mi7teR/httpfn/ginfn` |
 | [echo](https://github.com/labstack/echo) v5 | [`echofn`](echofn) | `go get github.com/Mi7teR/httpfn/echofn` |
 | [fasthttp](https://github.com/valyala/fasthttp) + [fasthttp/router](https://github.com/fasthttp/router) | [`fasthttpfn`](fasthttpfn) | `go get github.com/Mi7teR/httpfn/fasthttpfn` |
@@ -236,6 +236,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Mi7teR/httpfn"
+	"github.com/Mi7teR/httpfn/chifn"
 	"github.com/Mi7teR/httpfn/response"
 )
 
@@ -251,13 +252,13 @@ func main() {
 	eps := httpfn.New(httpfn.NewValidator(), nil)
 
 	r := chi.NewRouter()
-	r.Get("/orders/{id}", httpfn.Wrap(eps, find))
+	r.Get("/orders/{id}", chifn.Handler(httpfn.Wrap(eps, find)))
 
 	log.Fatal(http.ListenAndServe(":8080", r))
 }
 ```
 
-chi passes an encoded slash through undecoded: `/items/a%2Fb` binds `a%2Fb`, where `http.ServeMux` binds `a/b`.
+Use chi v5.1.0 or newer, the first release that sets `r.PathValue`. chi routes on `r.URL.RawPath` whenever Go sets it, that is when the client's encoding differs from Go's canonical one (`%2F`, `%40` from `encodeURIComponent`, lowercase hex), and then hands over every parameter of that request still percent-encoded. `chifn.Handler` unescapes them once in exactly that case, so `/items/a%2Fb` binds `a/b` and `/items/user%40x.com` binds `user@x.com`, as with `http.ServeMux`.
 
 ### gin
 
@@ -331,7 +332,7 @@ func main() {
 }
 ```
 
-Build the router with `UnescapePathParamValues: true` as above. Without it echo hands over raw, still percent-encoded values for paths with an encoded slash such as `/items/a%2Fb`.
+Build the router with `UnescapePathParamValues: true` as above. Without it echo hands over raw, still percent-encoded values whenever the request's raw path differs from Go's canonical encoding, for example `/items/user%40x.com` or `/items/a%2Fb`.
 
 ### fasthttp
 
@@ -404,7 +405,7 @@ func main() {
 }
 ```
 
-Build the app with `UnescapePath: true` as above. Without it fiber hands over raw values for escapes such as `%20`. An encoded slash (`/items/a%2Fb`) is answered `404` either way.
+Build the app with `UnescapePath: true` as above. Without it fiber hands over raw values for escapes such as `%20`. An encoded slash (`/items/a%2Fb`) is answered `404` either way. After the bridge `r.Context()` is the `*fasthttp.RequestCtx`, not the context set with `c.SetContext`: it is valid only until the handler returns, and its `Done` channel closes on server shutdown, not when the client disconnects.
 
 ## Security
 
