@@ -1,6 +1,7 @@
 # httpfn
 
 [![CI](https://github.com/Mi7teR/httpfn/actions/workflows/ci.yml/badge.svg)](https://github.com/Mi7teR/httpfn/actions/workflows/ci.yml)
+[![coverage](https://raw.githubusercontent.com/Mi7teR/httpfn/badges/coverage.svg)](https://github.com/Mi7teR/httpfn/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/Mi7teR/httpfn.svg)](https://pkg.go.dev/github.com/Mi7teR/httpfn)
 
 Typed HTTP handlers for Go: `httpfn.Wrap` turns `func(ctx, *T) (response.Response, error)` into an `http.HandlerFunc` that binds the request, validates it, calls your function and writes the response.
