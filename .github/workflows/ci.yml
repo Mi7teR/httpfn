@@ -1,0 +1,102 @@
+name: ci
+
+on:
+  push:
+    # The coverage job pushes the badge to "badges"; that push must not start
+    # another run.
+    branches-ignore: [badges]
+    tags: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [., chifn, ginfn, echofn, fiberfn, fasthttpfn]
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+      - run: go test -race ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [., chifn, ginfn, echofn, fiberfn, fasthttpfn]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15
+          working-directory: ${{ matrix.module }}
+          args: --config=${{ github.workspace }}/.golangci.yml
+
+  coverage:
+    runs-on: ubuntu-latest
+    # contents: write is for pushing the badge to the orphan "badges" branch;
+    # the default GITHUB_TOKEN is read-only.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: '**/go.sum'
+
+      # Every module's profile merged into one: the adapters are separate
+      # modules, so the root module's tests never reach them.
+      - name: merged coverage
+        id: cov
+        run: |
+          set -euo pipefail
+          ./scripts/coverage.sh coverage.out | tee coverage.txt
+          pct=$(awk '$1 == "total" {print $2}' coverage.txt)
+          echo "pct=$pct" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Coverage: ${pct}%"
+            echo
+            echo '```'
+            column -t coverage.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # No third-party service: the badge is generated here, published to an
+      # orphan "badges" branch and served by raw.githubusercontent. A badge is
+      # a report, not a gate, so a failed publish never fails the run.
+      - name: publish the coverage badge
+        continue-on-error: true
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ./scripts/coverage-badge.sh "${{ steps.cov.outputs.pct }}" /tmp/coverage.svg
+          tmp=$(mktemp -d)
+          cd "$tmp"
+          git init -q
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp /tmp/coverage.svg coverage.svg
+          printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ) ${{ github.sha }} ${{ steps.cov.outputs.pct }}%" > coverage.txt
+          git add coverage.svg coverage.txt
+          git commit -q -m "coverage: ${{ steps.cov.outputs.pct }}% at ${{ github.sha }}"
+          git push -q --force \
+            "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" \
+            HEAD:badges
