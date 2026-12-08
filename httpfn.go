@@ -131,12 +131,18 @@ func isNil(v any) bool {
 }
 
 // writeAsResponse writes err as the response if it implements response.Response, and reports whether it did.
+// The rejection is logged with error_code when err (or an error it wraps) has an ErrorCode method.
 func writeAsResponse(w http.ResponseWriter, r *http.Request, err error) bool {
 	var rr response.Response
 	if !errors.As(err, &rr) {
 		return false
 	}
-	slog.Default().InfoContext(r.Context(), "request rejected", "error", err)
+	args := []any{"error", err}
+	var coded interface{ ErrorCode() string }
+	if errors.As(err, &coded) {
+		args = append([]any{"error_code", coded.ErrorCode()}, args...)
+	}
+	slog.Default().InfoContext(r.Context(), "request rejected", args...)
 	write(w, r, rr)
 	return true
 }

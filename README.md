@@ -215,6 +215,8 @@ func (e FieldErrors) WriteTo(w http.ResponseWriter, r *http.Request) error {
 }
 ```
 
+Such an error is logged as a rejection; give it an `ErrorCode() string` method to add `error_code` to that log line.
+
 Failures are logged through `slog.Default()`. Code that writes its own error responses can call `httpfn.LogFailure(ctx, err)` to log them the same way.
 
 ## Responses

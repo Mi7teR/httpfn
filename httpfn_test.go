@@ -554,3 +554,19 @@ func TestWrapErrorAsResponse(t *testing.T) {
 		})
 	}
 }
+
+// codedTeapotError is a teapotError that names its error code for the log.
+type codedTeapotError struct{ teapotError }
+
+func (codedTeapotError) ErrorCode() string { return "teapot" }
+
+func TestWrapErrorAsResponseLogsErrorCode(t *testing.T) {
+	buf := capture(t)
+	h := httpfn.Wrap(stub[orderReq]{
+		validate: func(*orderReq) error { return fmt.Errorf("x: %w", codedTeapotError{}) },
+	})
+	w := do(h, `{}`)
+
+	assert.Equal(t, http.StatusTeapot, w.Code)
+	assert.Equal(t, `level=INFO msg="request rejected" error_code=teapot error="x: teapot error"`+"\n", buf.String())
+}
