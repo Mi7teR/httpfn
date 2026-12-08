@@ -478,3 +478,79 @@ func TestWrapConcurrentRequests(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// teapotError is an error that writes its own response.
+type teapotError struct{}
+
+func (teapotError) Error() string { return "teapot error" }
+
+func (teapotError) WriteTo(w http.ResponseWriter, _ *http.Request) error {
+	w.WriteHeader(http.StatusTeapot)
+	_, err := w.Write([]byte("teapot"))
+	return err
+}
+
+// apperrTeapotError is both a response and an *apperr.Error underneath: the response wins.
+type apperrTeapotError struct{ teapotError }
+
+func (apperrTeapotError) Unwrap() error {
+	return apperr.New(apperr.KindRejected, "not_allowed", "not allowed")
+}
+
+func TestWrapErrorAsResponse(t *testing.T) {
+	tests := []struct {
+		name     string
+		validate func(*orderReq) error
+		handle   func(context.Context, *orderReq) (response.Response, error)
+		handled  bool
+	}{
+		{
+			name:     "validate",
+			validate: func(*orderReq) error { return teapotError{} },
+		},
+		{
+			name:     "validate wrapped",
+			validate: func(*orderReq) error { return fmt.Errorf("x: %w", teapotError{}) },
+		},
+		{
+			name: "handle",
+			handle: func(context.Context, *orderReq) (response.Response, error) {
+				return nil, teapotError{}
+			},
+			handled: true,
+		},
+		{
+			name: "handle wrapped",
+			handle: func(context.Context, *orderReq) (response.Response, error) {
+				return nil, fmt.Errorf("x: %w", teapotError{})
+			},
+			handled: true,
+		},
+		{
+			name:     "wins over apperr",
+			validate: func(*orderReq) error { return apperrTeapotError{} },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := capture(t)
+			var handled bool
+			h := httpfn.Wrap(stub[orderReq]{
+				validate: tt.validate,
+				handle: func(ctx context.Context, req *orderReq) (response.Response, error) {
+					handled = true
+					if tt.handle != nil {
+						return tt.handle(ctx, req)
+					}
+					return response.Text{Body: "ok"}, nil
+				},
+			})
+			w := do(h, `{}`)
+
+			assert.Equal(t, http.StatusTeapot, w.Code)
+			assert.Equal(t, "teapot", w.Body.String())
+			assert.Equal(t, tt.handled, handled)
+			assert.Contains(t, buf.String(), `level=INFO msg="request rejected" error=`)
+		})
+	}
+}

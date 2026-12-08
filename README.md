@@ -203,6 +203,18 @@ A request that cannot be parsed is answered `400 invalid_request`, and a body ov
 {"error_code": "validation_error", "error_message": "amount must be at least 1"}
 ```
 
+An error from `Validate` or `Handle` that implements `response.Response` (directly or wrapped) is written as the response, before any other error rule. It is how an endpoint answers with its own error format, for example a validation error body from a validator of its choice:
+
+```go
+type FieldErrors map[string]string
+
+func (e FieldErrors) Error() string { return "invalid fields" }
+
+func (e FieldErrors) WriteTo(w http.ResponseWriter, r *http.Request) error {
+	return response.JSON{Status: http.StatusUnprocessableEntity, Data: map[string]any{"fields": e}}.WriteTo(w, r)
+}
+```
+
 Failures are logged through `slog.Default()`. Code that writes its own error responses can call `httpfn.LogFailure(ctx, err)` to log them the same way.
 
 ## Responses

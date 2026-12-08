@@ -19,7 +19,8 @@
 // and a route is one line: mux.Handle("POST /orders/{id}", httpfn.Wrap(&CreateOrder{store: s})).
 // Wrap validates nothing itself: validation is the endpoint's job, and struct tags are not read.
 // Errors are *apperr.Error; any other error from Validate becomes 400 validation_error with its
-// text, and from Handle 500 internal_error.
+// text, and from Handle 500 internal_error. An error that implements response.Response is written
+// as the response instead.
 package httpfn
 
 import (
@@ -62,6 +63,8 @@ type Endpoint[T any] interface {
 // Handle is not called after a Validate error.
 //   - a request that cannot be parsed: 400 invalid_request;
 //   - a body over the http.MaxBytesHandler cap: 413 request_too_large;
+//   - an error from Validate or Handle that implements response.Response (directly or wrapped): written
+//     as the response, before any other error rule;
 //   - an *apperr.Error from Validate or Handle: the status of its kind;
 //   - any other error from Validate: 400 validation_error with the error text as the message;
 //   - any other error from Handle: 500;
@@ -91,11 +94,17 @@ func Wrap[T any](ep Endpoint[T]) http.HandlerFunc {
 			return
 		}
 		if err = ep.Validate(req); err != nil {
+			if writeAsResponse(w, r, err) {
+				return
+			}
 			writeError(w, r, asValidation(err))
 			return
 		}
 		resp, err := ep.Handle(ctx, req)
 		if err != nil {
+			if writeAsResponse(w, r, err) {
+				return
+			}
 			writeError(w, r, err)
 			return
 		}
@@ -119,6 +128,17 @@ func isNil(v any) bool {
 	default:
 		return false
 	}
+}
+
+// writeAsResponse writes err as the response if it implements response.Response, and reports whether it did.
+func writeAsResponse(w http.ResponseWriter, r *http.Request, err error) bool {
+	var rr response.Response
+	if !errors.As(err, &rr) {
+		return false
+	}
+	slog.Default().InfoContext(r.Context(), "request rejected", "error", err)
+	write(w, r, rr)
+	return true
 }
 
 func asValidation(err error) error {
