@@ -3,7 +3,7 @@ module github.com/Mi7teR/httpfn/fasthttpfn
 go 1.27.3
 
 require (
-	github.com/Mi7teR/httpfn v0.2.0
+	github.com/Mi7teR/httpfn v0.3.0
 	github.com/fasthttp/router v1.5.4
 	github.com/stretchr/testify v1.12.1
 	github.com/valyala/fasthttp v1.81.0

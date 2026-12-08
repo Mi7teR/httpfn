@@ -3,7 +3,7 @@ module github.com/Mi7teR/httpfn/echofn
 go 1.27.3
 
 require (
-	github.com/Mi7teR/httpfn v0.2.0
+	github.com/Mi7teR/httpfn v0.3.0
 	github.com/labstack/echo/v5 v5.4.7
 	github.com/stretchr/testify v1.12.1
 )

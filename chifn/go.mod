@@ -3,7 +3,7 @@ module github.com/Mi7teR/httpfn/chifn
 go 1.27.3
 
 require (
-	github.com/Mi7teR/httpfn v0.2.0
+	github.com/Mi7teR/httpfn v0.3.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/stretchr/testify v1.12.1
 )
